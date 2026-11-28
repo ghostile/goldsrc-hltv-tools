@@ -47,6 +47,7 @@ const S = {
   top: { x: 0, y: 0, h: 2600 },
   keys: {}, drag: null, scrub: false, wasPlaying: false,
   analysis: null, marks: [], lastPanel: 0, labelsFor: [],
+  manualTimer: { start: null, end: null },
 };
 
 // ------------------------------------------------------------------ small math
@@ -1846,6 +1847,7 @@ function refreshPanels(force) {
   const tab = curTab();
   if (tab === 'players') renderPlayers();
   else if (tab === 'kills' || tab === 'chat') markPast(tab);
+  else if (tab === 'pipes') { if(force)renderPipeTiming(); else markPast('pipes'); }
   else if (tab === 'edit') Editor.tick();
 }
 
@@ -2024,6 +2026,38 @@ function renderKills() {
   if (!ks.length) { box.innerHTML = '<p class="muted" style="padding:8px">No kills in this demo.</p>'; return; }
   box.innerHTML = ks.map((k, n) => `<div class="ev" data-t="${k[0]}" data-k="${n}"><span class="t">${fmtTime(k[0] - S.meta.start)}</span>
     <span>${esc(nameOf(k[1], k[0]))} <span class="k">→</span> ${esc(victimName(k))} <span class="w">${esc(k[3])}</span></span></div>`).join('');
+}
+function pipeTimeOrder(a,b) {
+  const left=Number.isFinite(a.seconds)?a.seconds:Infinity,right=Number.isFinite(b.seconds)?b.seconds:Infinity;
+  return left===right?a.t-b.t:left-right;
+}
+function renderPipeTiming() {
+  const box=$('#tab-pipes');
+  if(!S.D)return;
+  const result=S.D.pipeTiming||(S.D.pipeTiming=PipeTiming.build(S.meta,S.D));
+  const shots=result.launches.filter(s=>s.slot===S.sel).sort(pipeTimeOrder),matched=shots.filter(s=>s.seconds!==undefined);
+  const runs=result.sequences.filter(s=>s.slot===S.sel).sort(pipeTimeOrder),reviews=matched.filter(s=>s.review);
+  const time=t=>{const ms=Math.max(0,Math.round((t-S.meta.start)*1000));return `${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;},sec=n=>n===undefined?'—':n.toFixed(3)+' s';
+  box.innerHTML=`<div class="section">Pipe timing · ${esc(nameOf(S.sel,S.t))}</div>
+    <p class="sus-head">${shots.length} ${S.meta.hltv?'recorded launches':'recorded firing effects'} · ${matched.length} linked explosion timings · ${shots.length-matched.length} unresolved. ${reviews.length} review leads below the reference after the displayed allowance (excluding deaths).</p>
+    ${!S.meta.hltv?'<p class="sus-head"><b>Client recording:</b> local/predicted firing effects are kept separate from network shots. These intervals run from the local effect to a received explosion; they are not server-authoritative det timings. Client-effect rows do not receive below-reference review flags.</p>':''}
+    <p class="sus-head">Launch → explosion follows an individual pipe. Matching uses its appearance, location and removal; links are inferred. Older pipes are kept separate, even with one Demoman. Click a launch or explosion to replay it.</p>
+    <details class="sus-head"><summary>Reference and timing limits</summary><p>Your supplied video tests: individual pipes 0.600–0.683 s; four-pipe runs 2.600–2.650 s. Video measurement rounding: about 0.017 s. These are reference results, not a rule every det must meet. Pipes can be kept longer.</p>
+    <p>Video starts at ammo decrease and ends at disappearance. This table starts at the recorded firing effect and shows both explosion and entity disappearance. The ± allowance uses the local snapshot spacing at both endpoints, plus event rounding. It is not a guaranteed error bound. Paused time is removed.</p>
+    <p>HLTV does not identify detpipe, +attack2 or special inputs, or distinguish manual detonation from automatic/forced explosions. A short interval is a replay lead, not proof of cheating. Missing or ambiguous pipes stay unresolved. Custom pipe model names are not guessed.</p></details>
+    <button class="btn" id="pipeNear">Find current time</button> <button class="btn" id="pipeExport">Export timings CSV</button>
+    <p class="sus-head">Shortest launch → explosion time first. Unresolved entries are last.</p>
+    <div class="pipe-results"><table class="conc-aim-table"><thead><tr><th>Launch / explosion</th><th>Launch → explosion</th><th>Disappears / next launch</th></tr></thead><tbody>${shots.map(s=>`<tr><td><button class="pipe-jump" data-pipe-t="${s.t}">${time(s.t)}</button>${s.explosion===undefined?'':`<br><button class="pipe-jump" data-pipe-t="${s.explosion}">↳ ${time(s.explosion)}</button>`}<small>${s.entity===undefined?'':`Entity ${s.entity}`}</small><small>${s.source==='client effect'?'Client effect':'Network event'}</small></td><td>${sec(s.seconds)}${s.allowance===undefined?'':`<small>±${s.allowance.toFixed(3)} s</small>`}<small>${s.ownerDied?'Owner died before/near explosion':s.review?'Review: below reference':esc(s.status)}</small></td><td>${sec(s.disappearSeconds)}<small>Det → next launch: ${sec(s.repipe)}</small></td></tr>`).join('')}</tbody></table></div>
+    ${shots.length?'':'<p class="sus-head">No pipe-launch events for this player. Select the Demoman in Players, then return to Pipes.</p>'}
+    <div class="section">Four-pipe runs</div><p class="sus-head">First launch → fourth disappearance, matching your spreadsheet’s Total. Four consecutive linked launches, each det followed by the next launch within 0.200 s. Overlapping four-shot windows can appear.</p>
+    ${runs.length?runs.map(r=>`<div class="ev"><button class="pipe-jump" data-pipe-t="${r.t}">${time(r.t)}</button><span>${sec(r.seconds)} ±${r.allowance.toFixed(3)} s</span></div>`).join(''):'<p class="sus-head">No fully linked four-pipe runs found for this player.</p>'}`;
+}
+function exportPipeTiming() {
+  if(!S.D?.pipeTiming)return;
+  const columns=['launch_demo_seconds','explosion_demo_seconds','player_slot','entity','launch_to_explosion_seconds','launch_to_disappearance_seconds','snapshot_allowance_seconds','det_to_next_launch_seconds','below_reference_review','owner_died_before_or_near_explosion','event_source','status'];
+  const rows=S.D.pipeTiming.launches.filter(s=>s.slot===S.sel).sort(pipeTimeOrder).map(s=>[s.t,s.explosion,s.slot,s.entity,s.seconds,s.disappearSeconds,s.allowance,s.repipe,s.review??false,s.ownerDied??false,s.source,s.status]);
+  const csv=[columns,...rows].map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'})),a=document.createElement('a');a.href=url;a.download='pipe-timings.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function renderChat() {
   const box = $('#tab-chat');
@@ -2530,6 +2564,37 @@ window.addEventListener('mouseup', () => { if (S.scrub) { S.scrub = false; S.pla
 function seek(t) {
   S.t = Math.min(S.meta.end, Math.max(S.meta.start, t));
 }
+function timerTimestamp(t) {
+  const ms=Math.max(0,Math.round((t-S.meta.start)*1000));
+  return `${Math.floor(ms/60000)}:${String(Math.floor(ms/1000)%60).padStart(2,'0')}.${String(ms%1000).padStart(3,'0')}`;
+}
+function showManualTimer(show) {
+  $('#manualTimer').classList.toggle('hidden',!show);
+  $('#bTimer').setAttribute('aria-pressed',String(show));
+  if(show)renderManualTimer();
+}
+function markManualTimer(action) {
+  if(!S.D)return;
+  const timer=S.manualTimer;
+  if(action==='start'){timer.start=S.t;timer.end=null;}
+  else if(action==='stop'&&timer.start!==null&&timer.end===null&&S.t>=timer.start)timer.end=S.t;
+  else if(action==='reset'){timer.start=null;timer.end=null;}
+  renderManualTimer();
+}
+function renderManualTimer() {
+  const timer=S.manualTimer,ready=!!S.D,started=ready&&timer.start!==null,stopped=started&&timer.end!==null;
+  const delta=started?(stopped?timer.end:S.t)-timer.start:0,before=started&&!stopped&&delta<0;
+  $('#timerValue').textContent=before?'Before start':`${Math.round(delta*1000)} ms`;
+  $('#timerSeconds').textContent=before?'':`${delta.toFixed(3)} s`;
+  $('#timerState').textContent=!ready?'Open a demo first.':!started?'Choose a starting moment.':stopped?'Stopped · endpoints saved':before?'Seek forward or set a new start.':S.playing?'Timing demo playback…':'Paused · step forward to choose the stop.';
+  $('#timerStart').disabled=!ready;
+  $('#timerStop').disabled=!started||stopped||before;
+  $('#timerReset').disabled=!started;
+  $('#timerPrev').disabled=!ready;$('#timerNext').disabled=!ready;
+  $('#timerGoStart').disabled=!started;$('#timerGoStop').disabled=!stopped;
+  $('#timerGoStart').textContent=started?timerTimestamp(timer.start):'—';
+  $('#timerGoStop').textContent=stopped?timerTimestamp(timer.end):'—';
+}
 function stepFrame(d) {
   S.playing = false;
   const [i] = frameAt(S.t + 1e-4);
@@ -2582,6 +2647,14 @@ function addMark() {
 }
 
 function bindUI() {
+  $('#bTimer').addEventListener('click',()=>showManualTimer($('#manualTimer').classList.contains('hidden')));
+  $('#timerClose').addEventListener('click',()=>showManualTimer(false));
+  for(const action of ['start','stop','reset'])$('#timer'+action[0].toUpperCase()+action.slice(1)).addEventListener('click',()=>markManualTimer(action));
+  $('#timerPrev').addEventListener('click',()=>{if(S.D){stepFrame(-1);renderManualTimer();}});
+  $('#timerNext').addEventListener('click',()=>{if(S.D){stepFrame(1);renderManualTimer();}});
+  for(const point of ['start','end'])$('#timerGo'+(point==='start'?'Start':'Stop')).addEventListener('click',()=>{
+    const t=S.manualTimer[point];if(S.D&&t!==null){S.playing=false;seek(t);renderManualTimer();}
+  });
   $('#concApply').addEventListener('click', rebuildConc);
   $('#concAimRun').addEventListener('click', runConcAim);
   $('#concLogChoose').addEventListener('click',()=>$('#concLogFile').click());
@@ -2686,6 +2759,16 @@ function bindUI() {
   };
   $('#tab-kills').addEventListener('click', e => jump(e));
   $('#tab-chat').addEventListener('click', e => jump(e));
+  $('#tab-pipes').addEventListener('click', e => {
+    if(e.target.closest('#pipeExport')){exportPipeTiming();return;}
+    if(e.target.closest('#pipeNear')){
+      const buttons=[...document.querySelectorAll('#tab-pipes tbody [data-pipe-t]')];
+      const nearest=buttons.reduce((best,b)=>!best||Math.abs(+b.dataset.pipeT-S.t)<Math.abs(+best.dataset.pipeT-S.t)?b:best,null);
+      if(nearest){nearest.scrollIntoView({block:'center'});nearest.focus({preventScroll:true});}return;
+    }
+    const b=e.target.closest('[data-pipe-t]');if(!b)return;
+    seek(+b.dataset.pipeT-0.5);setMode('eye');S.playing=true;S.dir=1;
+  });
   $('#tab-sus').addEventListener('click', e => {
     if (e.target.id === 'copyMarks') {
       const txt = [`Demo ${S.meta.file} (map ${S.meta.map})`, ...S.marks.map(m => `${fmtTime(m.t - S.meta.start)} into the demo  ${m.label}`)].join('\n');
@@ -2861,6 +2944,8 @@ $('#pickList').addEventListener('click', e => {
 
 // ------------------------------------------------------------------ start a demo
 function startDemo() {
+  S.manualTimer={start:null,end:null};
+  renderManualTimer();
   const m = S.meta;
   S.t = m.start;
   S.playing = false;
@@ -2954,6 +3039,7 @@ function loop(now) {
     $('#bPlay').textContent = S.playing && S.dir > 0 ? '❚❚' : '▶';
     $('#bRew').classList.toggle('on', S.playing && S.dir < 0);
     refreshPanels(false);
+    if(!$('#manualTimer').classList.contains('hidden'))renderManualTimer();
   } else render();
   requestAnimationFrame(loop);
 }

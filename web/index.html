@@ -35,6 +35,7 @@
       <button data-tab="chat">Chat</button>
       <button data-tab="sus">Review</button>
       <button data-tab="conc">Conc</button>
+      <button data-tab="pipes">Pipes</button>
       <button data-tab="edit">Edit</button>
     </nav>
     <div id="tab-players" class="tab on"></div>
@@ -70,6 +71,7 @@
       <div id="concAimResults" class="sus-head"></div>
       <div id="concEvents"></div>
     </div>
+    <div id="tab-pipes" class="tab"><p class="sus-head">Open a demo and select the Demoman to inspect pipe timings.</p></div>
     <div id="tab-edit" class="tab"></div>
   </aside>
 
@@ -87,6 +89,22 @@
     <div id="killfeed"></div>
     <div id="chatfeed"></div>
     <div id="banner" class="hidden"></div>
+    <section id="manualTimer" class="hidden" aria-label="Demo timer">
+      <div class="manual-timer-heading"><strong>Demo timer</strong><button id="timerClose" class="btn icon" aria-label="Hide timer">×</button></div>
+      <output id="timerValue">0 ms</output><span id="timerSeconds">0.000 s</span>
+      <div id="timerState">Choose a starting moment.</div>
+      <div class="manual-timer-controls">
+        <button id="timerStart" class="btn" disabled>Start timer</button>
+        <button id="timerStop" class="btn" disabled>Stop timer</button>
+        <button id="timerReset" class="btn" disabled>Reset</button>
+      </div>
+      <div class="manual-timer-controls">
+        <button id="timerPrev" class="btn" disabled title="Pause and go to the previous recorded update">‹ Step</button>
+        <button id="timerNext" class="btn" disabled title="Pause and go to the next recorded update">Step ›</button>
+      </div>
+      <div class="manual-timer-points">Start <button id="timerGoStart" disabled>—</button> · Stop <button id="timerGoStop" disabled>—</button></div>
+      <small>Measures demo time, including recorded match pauses. Playback speed does not change the result. Precision depends on the recording and your chosen endpoints.</small>
+    </section>
   </main>
 
   <footer id="bar">
@@ -104,6 +122,7 @@
         <option value="8">8×</option><option value="16">16×</option>
       </select>
       <button class="btn icon" id="bMark" title="Bookmark this moment (B)">★</button>
+      <button class="btn" id="bTimer" aria-pressed="false" aria-controls="manualTimer">Timer</button>
     </div>
     <div id="timeline"><canvas id="tl"></canvas><div id="tlTip" class="hidden"></div></div>
     <div id="clock">0:00 / 0:00</div>
@@ -190,6 +209,7 @@
 <script src="/web/conc.js"></script>
 <script src="/web/conc_aim.js"></script>
 <script src="/web/blood_hits.js"></script>
+<script src="/web/pipe_timing.js"></script>
 <script src="/web/viewer.js"></script>
 </body>
 </html>

@@ -353,7 +353,8 @@ class Demo:
     def __init__(self, path, max_fps=None):
         self.path = path
         self.max_fps = max_fps    # timeline samples per second (default: 64 for HLTV demos, 30 for client demos)
-        self.data = open(path, 'rb').read()
+        with open(path, 'rb') as demo_file:
+            self.data = demo_file.read()
         if self.data[:6] != b'HLDEMO':
             raise DemoError('not a GoldSrc demo (no HLDEMO header): %s' % path)
         d = self.data
@@ -391,6 +392,7 @@ class Demo:
                                   # flags: 1 = EF_NODRAW, rendermode << 1, renderfx << 4
         self._obj_last = {}
         self._obj_ref = {}
+        self._pipe_entities = set()
         self.shots = []           # [t, ent, event name index]
         self.kills = []           # [t, killer ent, victim ent, weapon]
         self.pauses = []          # svc_setpause transitions on demo and server clocks
@@ -408,6 +410,8 @@ class Demo:
         self.level_info = []      # per level: start time/frame, map, its own model and event tables
         self.sound_log = []       # see m_sound
         self.event_log = []       # see log_event
+        self.client_event_log = []  # frame-type 6: local/predicted effects, kept separate from network events
+        self._loading_frame = False
         self.tent_log = []        # (time, TE type, decoded fields...): see TE_DECODE
         self.frame_errors = 0
         self.last_seq = 0
@@ -489,13 +493,17 @@ class Demo:
         seg_offset = 0.0
         new_seg = False
         for ft, t, fn, p, nxt in self.iter_frames():
-            # client demos restart the clock at the Playback segment: continue from where LOADING ended
+            # LOADING contains cached sign-on packets with old game times, not
+            # elapsed recording time. Its end marker can have yet another time.
+            self._loading_frame = ft == 0
+            if ft == 5:
+                new_seg = True
+                continue
             if new_seg:
                 seg_offset = max(0.0, self.dtime - t)
                 new_seg = False
-            if ft == 5:
-                new_seg = True
-            self.dtime = max(t + seg_offset, self.dtime)
+            if not self._loading_frame:
+                self.dtime = max(t + seg_offset, self.dtime)
             if ft in (0, 1):
                 if not self.hltv:
                     # the recording player's own entity carries no origin: take the demo's view instead
@@ -507,6 +515,8 @@ class Demo:
                 msg = d[q + SEQ_INFO_SIZE + 4:q + SEQ_INFO_SIZE + 4 + ln]
                 self.last_seq = seq
                 self.parse_message(msg, seq)
+            elif ft == 6:
+                self.read_client_event(p)
             n += 1
             if progress and n % 2000 == 0:
                 progress(p / total)
@@ -615,6 +625,7 @@ class Demo:
         self.levels.append((self.dtime, levelname))
         # a client demo can span map changes: model/event indexes and entity numbers restart per level
         self.models, self.eventnames, self.sounds = {}, {}, {}
+        self._pipe_entities = set()
         self.level_info.append({'t': self.dtime, 'frame': len(self.times), 'map': os.path.splitext(os.path.basename(levelname))[0],
                                 'models': self.models, 'events': self.eventnames, 'sounds': self.sounds})
         for n in list(self._obj_ref):
@@ -742,12 +753,29 @@ class Demo:
     def log_event(self, idx, ent, args, delay):
         """[time, entity (0 = none), event index (per level), origin, angles, fparam1, fparam2, iparam1, iparam2,
         bparam1, bparam2, ducking]: what the client's event code needs to replay sounds and effects."""
+        if self._loading_frame:
+            return
+        self.event_log.append(self.event_row(idx, ent, args, delay))
+
+    def event_row(self, idx, ent, args, delay):
         g = (args or {}).get
-        self.event_log.append((round(self.dtime + delay, 3), ent or 0, idx,
+        # Keep packet precision for timing analysis; round only when displaying.
+        return (self.dtime + delay, ent or 0, idx,
                                g('origin[0]', 0.0), g('origin[1]', 0.0), g('origin[2]', 0.0),
                                g('angles[0]', 0.0), g('angles[1]', 0.0), g('angles[2]', 0.0),
                                g('fparam1', 0.0), g('fparam2', 0.0), g('iparam1', 0), g('iparam2', 0),
-                               g('bparam1', 0), g('bparam2', 0), g('ducking', 0)))
+                g('bparam1', 0), g('bparam2', 0), g('ducking', 0))
+
+    def read_client_event(self, offset):
+        # DemoCmd::Event: flags, index, float delay, then 72-byte event_args_t.
+        flags, idx, delay = struct.unpack_from('<iif', self.data, offset)
+        v = struct.unpack_from('<ii3f3f3fiffiiii', self.data, offset + 12)
+        args = {'ducking': v[11], 'fparam1': v[12], 'fparam2': v[13],
+                'iparam1': v[14], 'iparam2': v[15], 'bparam1': v[16], 'bparam2': v[17]}
+        for i in range(3):
+            args['origin[%d]' % i] = v[2 + i]
+            args['angles[%d]' % i] = v[5 + i]
+        self.client_event_log.append(self.event_row(idx, v[1], args, delay))
 
     def m_spawnbaseline(self, b, seq):
         ent_d = self.deltas['entity_state_t']
@@ -1012,9 +1040,18 @@ class Demo:
     def set_frame(self, seq, ents):
         self.frames[seq & 0xFF] = ents
         self.cur_ents = ents
+        if self._loading_frame:
+            return
+        # Animation sampling must not postpone a pipe's birth/removal, or lose
+        # an entire short lifetime between two retained animation snapshots.
+        pipe_models = {mi for mi, name in self.models.items()
+                       if name.lower().replace('\\', '/').endswith('/pipebomb.mdl')}
+        pipes = {num for num, st in ents if num > self.maxclients and st.get('modelindex') in pipe_models}
+        pipe_boundary = pipes != self._pipe_entities
+        self._pipe_entities = pipes
         # timeline resolution: HLTV demos keep up to 64 updates/s, client demos (often 100 fps) 30/s
         min_dt = 1.0 / (self.max_fps or (64 if self.hltv else 30))
-        if self.times and self.dtime - self.times[-1] < min_dt - 1e-4:
+        if not pipe_boundary and self.times and self.dtime - self.times[-1] < min_dt - 1e-4:
             return
         self.snapshot(ents)
 

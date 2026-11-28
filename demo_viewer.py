@@ -42,7 +42,7 @@ CACHE = os.path.join(HERE, 'cache')
 UPLOADS = os.path.join(CACHE, 'uploads')
 EDITS = os.path.join(HERE, 'edits')          # the Edit tab's shot lists, one JSON per demo
 EXPORTS = os.path.join(HERE, 'Exports')      # exported videos
-EXPORT_VERSION = 16
+EXPORT_VERSION = 18
 LOG_LOCK = threading.Lock()
 OBJ_COLUMNS = 24      # frame, ent, modelindex, origin, angles, flags, renderamt, team, body, skin, solid, sequence,
                       # frame byte, controller 0, controller 1, framerate, colormap (top | bottom << 8: team-coloured sentries),
@@ -146,7 +146,8 @@ def export_demo(dm):
         objs.extend(float(x) for x in row)
     put('objs', objs.tobytes())
     # sound, event and temp-entity logs as flat float rows (see goldsrc_demo: m_sound, log_event, TE_DECODE)
-    for name, rows, width in (('sounds', dm.sound_log, 11), ('events', dm.event_log, 16), ('tents', dm.tent_log, 16)):
+    for name, rows, width in (('sounds', dm.sound_log, 11), ('events', dm.event_log, 16),
+                              ('clientevents', dm.client_event_log, 16), ('tents', dm.tent_log, 16)):
         a = array('f')
         for r in rows:
             a.extend(float(x) for x in (tuple(r) + (0,) * width)[:width])

@@ -176,6 +176,18 @@ About the export:
 - Firefox's encoder runs short in busy moments in its normal mode, so in Firefox the export uses a constant data rate: sharper, but bigger files. The settings show the expected size.
 - After each export, a quality check reads how hard each frame was compressed and says *clean all the way through*, or where it went blocky.
 
+## Pipe timings and manual timer
+
+Select the Demoman and open **Pipes** to review launch-to-explosion timings,
+sorted shortest first. Click a timestamp to replay it or export the list as CSV.
+Unresolved matches remain separate; short timings are review leads, not proof
+of cheating. Client recordings distinguish local firing effects from network
+events. See [pipe timing details and limitations](docs/pipe_timing.md).
+
+The **Timer** button opens a manual start/stop timer with millisecond display,
+snapshot stepping and saved endpoints. It follows demo time, regardless of
+playback speed. Display precision is not a guarantee of recording precision.
+
 ## HLTV Vitals plugin (optional, servers you run)
 
 `plugin/hltv_vitals` is a small [metamod](https://github.com/Bots-United/metamod-p) plugin:
